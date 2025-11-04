@@ -72,9 +72,23 @@ func runDaemon(signalContext context.Context, configFile *string) error {
 
 	poller := createPoller(ctx, cfg, cli, runner)
 
-	go poller.Poll()
+	if reg.Ephemeral {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			poller.PollOnce()
+		}()
 
-	<-signalContext.Done()
+		// shutdown when we complete a job or cancel is requested
+		select {
+		case <-signalContext.Done():
+		case <-done:
+		}
+	} else {
+		go poller.Poll()
+		<-signalContext.Done()
+	}
+
 	log.Infof("runner: %s shutdown initiated, waiting [runner].shutdown_timeout=%s for running jobs to complete before shutting down", runnerName, cfg.Runner.ShutdownTimeout)
 
 	shutdownCtx, cancel := context.WithTimeout(daemonContext, cfg.Runner.ShutdownTimeout)

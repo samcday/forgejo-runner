@@ -25,6 +25,7 @@ const PollerID = "PollerID"
 //go:generate mockery --name Poller
 type Poller interface {
 	Poll()
+	PollOnce()
 	Shutdown(ctx context.Context) error
 }
 
@@ -81,6 +82,15 @@ func (p *poller) Poll() {
 	close(p.done)
 }
 
+func (p *poller) PollOnce() {
+	limiter := rate.NewLimiter(rate.Every(p.cfg.Runner.FetchInterval), 1)
+
+	p.pollOnce(limiter)
+
+	// signal that we're done
+	close(p.done)
+}
+
 func (p *poller) Shutdown(ctx context.Context) error {
 	p.shutdownPolling()
 
@@ -111,6 +121,24 @@ func (p *poller) poll(id int, wg *sync.WaitGroup, limiter *rate.Limiter) {
 			continue
 		}
 		p.runTaskWithRecover(p.jobsCtx, task)
+	}
+}
+
+func (p *poller) pollOnce(limiter *rate.Limiter) {
+	for {
+		if err := limiter.Wait(p.pollingCtx); err != nil {
+			if p.pollingCtx.Err() != nil {
+				log.WithError(err).Debug("limiter wait failed")
+			}
+			return
+		}
+		task, ok := p.fetchTask(p.pollingCtx)
+		if !ok {
+			continue
+		}
+
+		p.runTaskWithRecover(p.jobsCtx, task)
+		return
 	}
 }
 

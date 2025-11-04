@@ -253,8 +253,7 @@ func (_m *FieldLogger) WithFields(fields logrus.Fields) *logrus.Entry {
 func NewFieldLogger(t interface {
 	mock.TestingT
 	Cleanup(func())
-},
-) *FieldLogger {
+}) *FieldLogger {
 	mock := &FieldLogger{}
 	mock.Mock.Test(t)
 

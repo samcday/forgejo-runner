@@ -214,8 +214,7 @@ func (_m *mockCaches) write(id uint64, offset uint64, reader io.Reader) error {
 func newMockCaches(t interface {
 	mock.TestingT
 	Cleanup(func())
-},
-) *mockCaches {
+}) *mockCaches {
 	mock := &mockCaches{}
 	mock.Mock.Test(t)
 
