@@ -115,3 +115,89 @@ func TestRunDaemonGracefulShutdown(t *testing.T) {
 	// Wait for the daemon goroutine to stop
 	<-runDaemonComplete
 }
+
+func TestRunDaemonEphemeral_pollTask_StopsAfterOneJob(t *testing.T) {
+	mockPoller := mock_poller.NewPoller(t)
+	mockPoller.On("PollOnce").Return(nil)
+
+	pollTask(context.TODO(), mockPoller, true)
+	mockPoller.AssertCalled(t, "PollOnce", mock.Anything)
+	mockPoller.AssertNotCalled(t, "Poll", mock.Anything)
+}
+
+// expecting that pollTask returns when PollOnce succeedes
+func TestRunDaemonEphemeral_pollTask_DoneContextFinished(t *testing.T) {
+	mockPoller := mock_poller.NewPoller(t)
+	mockPoller.On("PollOnce").Run(func(args mock.Arguments) {}).Return(nil)
+
+	osSignal, _ := context.WithCancel(context.Background())
+
+	pollFinishedChan := make(chan interface{})
+	go func() {
+		defer close(pollFinishedChan)
+		pollTask(osSignal, mockPoller, true)
+	}()
+
+	select {
+	case <-pollFinishedChan:
+		// good case
+	case <-time.After(10 * time.Millisecond):
+		assert.Fail(t, "routine 'pollTask' took too long to finish")
+		// bad case
+	}
+
+	mockPoller.AssertNumberOfCalls(t, "PollOnce", 1)
+}
+
+// expecting that pollTask respects provided context
+func TestRunDaemonEphemeral_pollTask_ReactsOnContext(t *testing.T) {
+	osSignal, cancelOsSignal := context.WithCancel(context.Background())
+	mockPoller := mock_poller.NewPoller(t)
+	mockPoller.On("PollOnce").Run(func(args mock.Arguments) {
+		cancelOsSignal()
+		// block until test is done
+		<-t.Context().Done()
+	}).Return(nil)
+
+	pollFinishedChan := make(chan interface{})
+	go func() {
+		defer close(pollFinishedChan)
+		pollTask(osSignal, mockPoller, true)
+	}()
+
+	select {
+	case <-pollFinishedChan:
+		// good case
+	case <-time.After(10 * time.Millisecond):
+		assert.Fail(t, "routine 'pollTask' took too long to finish")
+		// bad case
+	}
+
+	mockPoller.AssertNumberOfCalls(t, "PollOnce", 1)
+}
+
+func TestRunDaemon_pollTask_ReactsOnContext(t *testing.T) {
+	osSignal, cancelOsSignal := context.WithCancel(context.Background())
+	mockPoller := mock_poller.NewPoller(t)
+	mockPoller.On("Poll").Run(func(args mock.Arguments) {
+		cancelOsSignal()
+		// block until test is done
+		<-t.Context().Done()
+	}).Return(nil)
+
+	pollFinishedChan := make(chan interface{})
+	go func() {
+		defer close(pollFinishedChan)
+		pollTask(osSignal, mockPoller, false)
+	}()
+
+	select {
+	case <-pollFinishedChan:
+		// good case
+	case <-time.After(10 * time.Millisecond):
+		assert.Fail(t, "routine 'pollTask' took too long to finish")
+		// bad case
+	}
+
+	mockPoller.AssertNumberOfCalls(t, "Poll", 1)
+}

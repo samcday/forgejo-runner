@@ -72,22 +72,7 @@ func runDaemon(signalContext context.Context, configFile *string) error {
 
 	poller := createPoller(ctx, cfg, cli, runner)
 
-	if reg.Ephemeral {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			poller.PollOnce()
-		}()
-
-		// shutdown when we complete a job or cancel is requested
-		select {
-		case <-signalContext.Done():
-		case <-done:
-		}
-	} else {
-		go poller.Poll()
-		<-signalContext.Done()
-	}
+	pollTask(signalContext, poller, reg.Ephemeral)
 
 	log.Infof("runner: %s shutdown initiated, waiting [runner].shutdown_timeout=%s for running jobs to complete before shutting down", runnerName, cfg.Runner.ShutdownTimeout)
 
@@ -99,6 +84,26 @@ func runDaemon(signalContext context.Context, configFile *string) error {
 		log.Warnf("runner: %s cancelled in progress jobs during shutdown", runnerName)
 	}
 	return nil
+}
+
+func pollTask(ctx context.Context, poller poll.Poller, ephemeral bool) {
+	if ephemeral {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			poller.PollOnce()
+		}()
+
+		// shutdown when we complete a job or cancel is requested
+		select {
+		case <-ctx.Done():
+		case <-done:
+		}
+		return
+	}
+
+	go poller.Poll()
+	<-ctx.Done()
 }
 
 var initializeConfig = func(configFile *string) (*config.Config, error) {
