@@ -130,7 +130,7 @@ func TestRunDaemonEphemeral_pollTask_DoneContextFinished(t *testing.T) {
 	mockPoller := mock_poller.NewPoller(t)
 	mockPoller.On("PollOnce").Run(func(args mock.Arguments) {}).Return(nil)
 
-	osSignal, _ := context.WithCancel(context.Background())
+	osSignal := context.Background()
 
 	pollFinishedChan := make(chan interface{})
 	go func() {
