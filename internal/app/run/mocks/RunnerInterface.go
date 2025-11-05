@@ -38,7 +38,8 @@ func (_m *RunnerInterface) Run(ctx context.Context, task *runnerv1.Task) error {
 func NewRunnerInterface(t interface {
 	mock.TestingT
 	Cleanup(func())
-}) *RunnerInterface {
+},
+) *RunnerInterface {
 	mock := &RunnerInterface{}
 	mock.Mock.Test(t)
 
