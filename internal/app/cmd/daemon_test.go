@@ -125,7 +125,7 @@ func TestRunDaemonEphemeral_pollTask_StopsAfterOneJob(t *testing.T) {
 	mockPoller.AssertNotCalled(t, "Poll", mock.Anything)
 }
 
-// expecting that pollTask returns when PollOnce succeedes
+// expecting that pollTask returns when PollOnce succeeds
 func TestRunDaemonEphemeral_pollTask_DoneContextFinished(t *testing.T) {
 	mockPoller := mock_poller.NewPoller(t)
 	mockPoller.On("PollOnce").Run(func(args mock.Arguments) {}).Return(nil)
