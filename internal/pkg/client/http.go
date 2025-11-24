@@ -9,6 +9,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"io/ioutil"
 	"net/http"
@@ -23,7 +24,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-func getHTTPClient(endpoint string, insecure bool) *http.Client {
+func getHTTPClient(endpoint string, insecure bool, userAgent string) *http.Client {
 	baseTransport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 	}
@@ -50,8 +51,13 @@ func getHTTPClient(endpoint string, insecure bool) *http.Client {
 		}
 	}
 
+	uaTransport := userAgentTransport{
+		base:      baseTransport,
+		userAgent: userAgent,
+	}
+
 	return &http.Client{
-		Transport: loggingTransport{base: baseTransport},
+		Transport: loggingTransport{base: uaTransport},
 		Timeout:   timeout,
 	}
 }
@@ -59,6 +65,10 @@ func getHTTPClient(endpoint string, insecure bool) *http.Client {
 // New returns a new runner client.
 func New(endpoint string, insecure bool, uuid, token, version string, opts ...connect.ClientOption) *HTTPClient {
 	baseURL := strings.TrimRight(endpoint, "/") + "/api/actions"
+	userAgent := fmt.Sprintf("Forgejo-Runner/%s", strings.TrimSpace(version))
+	if strings.HasSuffix(userAgent, "/") { // empty version string
+		userAgent = strings.TrimSuffix(userAgent, "/")
+	}
 
 	opts = append(opts, connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -74,12 +84,12 @@ func New(endpoint string, insecure bool, uuid, token, version string, opts ...co
 
 	return &HTTPClient{
 		PingServiceClient: pingv1connect.NewPingServiceClient(
-			getHTTPClient(endpoint, insecure),
+			getHTTPClient(endpoint, insecure, userAgent),
 			baseURL,
 			opts...,
 		),
 		RunnerServiceClient: runnerv1connect.NewRunnerServiceClient(
-			getHTTPClient(endpoint, insecure),
+			getHTTPClient(endpoint, insecure, userAgent),
 			baseURL,
 			opts...,
 		),
@@ -136,6 +146,20 @@ func (l loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	return resp, nil
+}
+
+// userAgentTransport ensures a User-Agent is present before the request is sent.
+type userAgentTransport struct {
+	base      http.RoundTripper
+	userAgent string
+}
+
+func (u userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if u.userAgent != "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("User-Agent", u.userAgent)
+	}
+	return u.base.RoundTrip(req)
 }
 
 // maybeDecompress tries to decompress gzip/deflate payloads for clearer logging.
