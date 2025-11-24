@@ -4,8 +4,13 @@
 package client
 
 import (
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
+	"io"
+	"io/ioutil"
 	"net/http"
 	"os"
 	"strconv"
@@ -19,12 +24,12 @@ import (
 )
 
 func getHTTPClient(endpoint string, insecure bool) *http.Client {
-	transport := &http.Transport{
+	baseTransport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 	}
 
 	if strings.HasPrefix(endpoint, "https://") && insecure {
-		transport.TLSClientConfig = &tls.Config{
+		baseTransport.TLSClientConfig = &tls.Config{
 			InsecureSkipVerify: true,
 		}
 	}
@@ -46,7 +51,7 @@ func getHTTPClient(endpoint string, insecure bool) *http.Client {
 	}
 
 	return &http.Client{
-		Transport: transport,
+		Transport: loggingTransport{base: baseTransport},
 		Timeout:   timeout,
 	}
 }
@@ -99,4 +104,70 @@ type HTTPClient struct {
 	runnerv1connect.RunnerServiceClient
 	endpoint string
 	insecure bool
+}
+
+// loggingTransport logs unexpected HTML responses so users can see proxy/LB error pages instead of opaque content-type errors.
+type loggingTransport struct {
+	base http.RoundTripper
+}
+
+func (l loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := l.base.RoundTrip(req)
+	if err != nil {
+		return resp, err
+	}
+
+	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.HasPrefix(contentType, "text/html") {
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			log.WithError(readErr).Warnf("failed to read HTML response body from %s", req.URL)
+		} else {
+			decoded := maybeDecompress(body, resp.Header.Get("Content-Encoding"))
+			const maxLogBody = 4096
+			msg := string(decoded)
+			if len(msg) > maxLogBody {
+				msg = msg[:maxLogBody] + "...(truncated)"
+			}
+			log.Errorf("received HTML response from %s %s (status %d): %s", req.Method, req.URL, resp.StatusCode, msg)
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+	}
+
+	return resp, nil
+}
+
+// maybeDecompress tries to decompress gzip/deflate payloads for clearer logging.
+func maybeDecompress(body []byte, contentEncoding string) []byte {
+	encoding := strings.ToLower(strings.TrimSpace(contentEncoding))
+	switch encoding {
+	case "gzip":
+		gr, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return body
+		}
+		defer gr.Close()
+		if decoded, err := io.ReadAll(gr); err == nil {
+			return decoded
+		}
+	case "deflate":
+		fr := flate.NewReader(bytes.NewReader(body))
+		defer fr.Close()
+		if decoded, err := io.ReadAll(fr); err == nil {
+			return decoded
+		}
+	default:
+		// Try gzip magic bytes even if header is missing
+		if len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
+			gr, err := gzip.NewReader(bytes.NewReader(body))
+			if err == nil {
+				defer gr.Close()
+				if decoded, err := ioutil.ReadAll(gr); err == nil {
+					return decoded
+				}
+			}
+		}
+	}
+	return body
 }

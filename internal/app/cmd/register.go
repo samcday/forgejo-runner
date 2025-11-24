@@ -286,6 +286,10 @@ func registerNoInteractive(ctx context.Context, configFile string, regArgs *regi
 }
 
 func doRegister(ctx context.Context, cfg *config.Config, inputs *registerInputs) error {
+	baseAPI := strings.TrimRight(inputs.InstanceAddr, "/") + "/api/actions"
+	pingURL := baseAPI + "/ping.v1.PingService/Ping"
+	registerURL := baseAPI + "/runner.v1.RunnerService/Register"
+
 	// initial http client
 	cli := client.New(
 		inputs.InstanceAddr,
@@ -295,6 +299,7 @@ func doRegister(ctx context.Context, cfg *config.Config, inputs *registerInputs)
 		ver.Version(),
 	)
 
+	log.Infof("Pinging Forgejo instance at %s", pingURL)
 	for {
 		_, err := cli.Ping(ctx, connect.NewRequest(&pingv1.PingRequest{
 			Data: inputs.RunnerName,
@@ -309,11 +314,12 @@ func doRegister(ctx context.Context, cfg *config.Config, inputs *registerInputs)
 		}
 		if err != nil {
 			log.WithError(err).
+				WithField("url", pingURL).
 				Errorln("Cannot ping the Forgejo instance server")
 			// TODO: if ping failed, retry or exit
 			time.Sleep(time.Second)
 		} else {
-			log.Debugln("Successfully pinged the Forgejo instance server")
+			log.WithField("url", pingURL).Debugln("Successfully pinged the Forgejo instance server")
 			break
 		}
 	}
@@ -331,6 +337,7 @@ func doRegister(ctx context.Context, cfg *config.Config, inputs *registerInputs)
 		ls[i] = l.Name
 	}
 	// register new runner.
+	log.Infof("Registering runner via %s", registerURL)
 	resp, err := cli.Register(ctx, connect.NewRequest(&runnerv1.RegisterRequest{
 		Name:        reg.Name,
 		Token:       reg.Token,
